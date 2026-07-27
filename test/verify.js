@@ -286,7 +286,57 @@ for (var q2 = 0; q2 < 365; q2++) {
 }
 ok('every 2026 date has 1-3 stars, consecutive and in time order', bad, 0);
 ok('the sunrise nakshatra always appears in the list', missing, 0);
-ok('most dates carry two stars', counts[2] > 300, true);
+ok('most dates carry two stars', counts[2] > 200, true);
+ok('the first listed star is always the sunrise star', missing, 0);
+
+/* ---------- 14b. The day's stars follow the selected location ---------- */
+head("The day's stars depend on the location (regression: 22 Jan 2021)");
+var dallas = P.PLACES.filter(function (p) { return p.id === 'dfw'; })[0];
+var d21t = P.computeDay(2021, 1, 22, thr);
+var d21d = P.computeDay(2021, 1, 22, dallas);
+
+ok('Thrissur sunrise star is Bharani', d21t.nakshatra.name[1], 'Bharani');
+ok('Dallas sunrise star is Karthika', d21d.nakshatra.name[1], 'Karthika');
+ok('Thrissur lists Bharani then Karthika',
+   d21t.nakshatras.map(function (x) { return x.name[1]; }).join(','), 'Bharani,Karthika');
+ok('Dallas lists only Karthika',
+   d21d.nakshatras.map(function (x) { return x.name[1]; }).join(','), 'Karthika');
+ok('so the two locations genuinely disagree',
+   d21t.nakshatras[0].name[1] !== d21d.nakshatras[0].name[1], true);
+
+// The reason: Bharani ended at 18:41 IST and Dallas sunrise was 15 min later.
+ok('Bharani ends 6:41 PM IST on 22 Jan 2021',
+   P.fmtTimeFromJD(d21t.nakshatras[0].end, 5.5), '6:41 PM');
+ok('Dallas sunrise that date is 6:57 PM IST — 16 min after Bharani ended',
+   P.fmtTimeFromJD(d21d.sunrise, 5.5), '6:57 PM');
+
+// Within Kerala the sunrise spread is only minutes, so the star rarely moves.
+var kerIds = ['tvm', 'ekm', 'tsr', 'kkd', 'ksg'];
+var kerStars = {};
+kerIds.forEach(function (id) {
+  var pp = P.PLACES.filter(function (p) { return p.id === id; })[0];
+  kerStars[P.computeDay(2021, 1, 22, pp).nakshatra.name[1]] = 1;
+});
+ok('all Kerala towns agree on 22 Jan 2021', Object.keys(kerStars).join(','), 'Bharani');
+var srSpread = ['tvm', 'ksg'].map(function (id) {
+  var pp = P.PLACES.filter(function (p) { return p.id === id; })[0];
+  return P.computeDay(2021, 1, 22, pp).sunrise;
+});
+ok('but their sunrises still differ by 10-20 min',
+   Math.round(Math.abs(srSpread[1] - srSpread[0]) * 1440) >= 10, true);
+
+/* ---------- 14c. Matching a coordinate to a known town ---------- */
+head('Nearest-place matching (used by location detection)');
+ok('Thrissur centre matches Thrissur', P.nearestPlace(10.5276, 76.2144).place.name, 'Thrissur');
+ok('...at 0 km', Math.round(P.nearestPlace(10.5276, 76.2144).km), 0);
+ok('a point near Kochi matches Kochi',
+   P.nearestPlace(9.98, 76.30).place.id, 'ekm');
+ok('...within 15 km', P.nearestPlace(9.98, 76.30).km < 15, true);
+ok('Dallas coordinates match Dallas', P.nearestPlace(32.7767, -96.797).place.id, 'dfw');
+ok('a remote point is further than the 120 km cutoff',
+   P.nearestPlace(-1.5, 30.0).km > 120, true);
+ok('distance Thrissur-Kochi is about 67 km',
+   Math.round(P.distanceKm(10.5276, 76.2144, 9.9312, 76.2673)), 67, 3);
 
 /* ---------- 15. Timezones and custom places ---------- */
 head('Timezones (Intl-backed, so daylight saving is handled)');

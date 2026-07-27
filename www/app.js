@@ -152,7 +152,18 @@
              'Could not get your location. Check that location permission is allowed.'],
     gpsName:['എന്റെ സ്ഥലം', 'My location'],
     needLatLon:['പേരും അക്ഷാംശവും രേഖാംശവും നൽകുക', 'Enter a name, latitude and longitude'],
-    alsoToday:['ഇതേ ദിവസം', 'also today']
+    alsoToday:['ഇതേ ദിവസം', 'also today'],
+    geoTitle:['നിങ്ങളുടെ സ്ഥലം ഉപയോഗിക്കട്ടെ?', 'Use your location?'],
+    geoSub:['സൂര്യോദയവും അതുവഴി അന്നത്തെ നക്ഷത്രവും സ്ഥലത്തെ ആശ്രയിച്ചാണ്.',
+            "Sunrise — and so the day's star — depends on where you are."],
+    geoYes:['അനുവദിക്കുക', 'Allow'],
+    geoNo:['ഇപ്പോൾ വേണ്ട', 'Not now'],
+    keralaDiff:['കേരളത്തിൽ ഈ ദിവസം', 'In Kerala this date'],
+    keralaStar:['കേരള നക്ഷത്രം', 'Kerala star'],
+    localStar:['ഇവിടത്തെ നക്ഷത്രം', 'Star where you are'],
+    keralaNote:['മാതൃഭൂമി, മനോരമ കലണ്ടറുകൾ കേരള സമയമാണ് അച്ചടിക്കുന്നത്. നിങ്ങളുടെ സൂര്യോദയം വേറൊരു സമയത്തായതിനാൽ നക്ഷത്രം വ്യത്യാസപ്പെടാം.',
+                'Mathrubhumi and Manorama print Kerala timings. Your sunrise falls at a different moment, so the star of the day can differ. Both are correct — for their own sky.'],
+    keralaDate:['കേരള തീയതി', 'Kerala date']
   };
   function t(k) { return nm(T[k]); }
 
@@ -419,6 +430,8 @@
       row(t('lunarmonth'), nm(d.lunarMonth.name) + (d.lunarMonth.adhika ? ' (Adhika)' : '')) +
       '</dl>';
 
+    h += keralaCompare(d);
+
     var rs = P.moonRiseSet(d.jdMidnight, place());
     h += '<div class="hr"></div><dl class="kv">' +
       row(t('sunrise'), P.fmtTimeFromJD(d.sunrise, place().tz)) +
@@ -447,6 +460,43 @@
     }
     h += '</div>';
     return h;
+  }
+
+  // When the selected place is outside Indian time, its sunrise falls at a
+  // different moment than Kerala's, so the day's star can legitimately differ
+  // from what Mathrubhumi or Manorama print. Show both rather than let the
+  // difference look like a bug.
+  var KERALA_REF = 'ekm';
+
+  function keralaCompare(d) {
+    var pl = place();
+    if (Math.abs(P.tzAt(pl, d.jdMidnight) - 5.5) < 0.01) return '';   // already on IST
+
+    var kref = P.placeById(KERALA_REF);
+    var kd;
+    try { kd = P.computeDay(d.greg.y, d.greg.m, d.greg.d, kref); }
+    catch (e) { return ''; }
+
+    var sameStar = kd.nakshatra.index === d.nakshatra.index;
+    var sameDate = kd.malayalam.date === d.malayalam.date &&
+                   kd.malayalam.rasi === d.malayalam.rasi;
+    if (sameStar && sameDate) return '';
+
+    var mlc = isML() ? ' class="ml"' : '';
+    var out = '<div class="kerala"><b' + mlc + '>' + esc(t('keralaDiff')) + '</b>' +
+      '<div class="kv2">';
+    if (!sameStar) {
+      out += '<span' + mlc + '>' + esc(t('keralaStar')) + '</span>' +
+             '<span' + mlc + '>' + esc(nm(kd.nakshatra.name)) + '</span>' +
+             '<span' + mlc + '>' + esc(t('localStar')) + '</span>' +
+             '<span' + mlc + '>' + esc(nm(d.nakshatra.name)) + '</span>';
+    }
+    if (!sameDate) {
+      out += '<span' + mlc + '>' + esc(t('keralaDate')) + '</span>' +
+             '<span' + mlc + '>' + esc(nm(kd.malayalam.masam)) + ' ' + kd.malayalam.date + '</span>';
+    }
+    out += '</div><p' + mlc + '>' + esc(t('keralaNote')) + '</p></div>';
+    return out;
   }
 
   function row(k, v) {
@@ -1002,20 +1052,62 @@
     $('placeLabel').textContent = isML() ? (p.ml || p.name) : p.name;
   }
 
-  function useGeolocation() {
-    if (!navigator.geolocation) { alert(t('gpsFail')); return; }
+  // Detect the position and pick a location from it. A hit within 120 km of a
+  // town we already know gets that town's name; otherwise the exact coordinates
+  // are saved as a custom place. No network is used — the match is done against
+  // the built-in list.
+  function detectLocation(onDone) {
+    if (!navigator.geolocation) { if (onDone) onDone(false); else alert(t('gpsFail')); return; }
     navigator.geolocation.getCurrentPosition(function (pos) {
-      var zone = 'Asia/Kolkata';
-      try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || zone; } catch (e) {}
-      var p = addCustomPlace({
-        name: t('gpsName'), ml: T.gpsName[0],
-        lat: Math.round(pos.coords.latitude * 10000) / 10000,
-        lon: Math.round(pos.coords.longitude * 10000) / 10000,
-        zone: zone, tz: -new Date().getTimezoneOffset() / 60
-      });
-      setPlace(p.id);
-      closeSheet('scrimPlace');
-    }, function () { alert(t('gpsFail')); }, { timeout: 10000, enableHighAccuracy: false });
+      var lat = pos.coords.latitude, lon = pos.coords.longitude;
+      var near = P.nearestPlace(lat, lon);
+      if (near.place && near.km < 120) {
+        setPlace(near.place.id);
+      } else {
+        var zone = 'Asia/Kolkata';
+        try { zone = Intl.DateTimeFormat().resolvedOptions().timeZone || zone; } catch (e) {}
+        var label = near.place ? (t('gpsName') + ' · ' + near.place.name) : t('gpsName');
+        var p = addCustomPlace({
+          name: label, ml: label,
+          lat: Math.round(lat * 10000) / 10000,
+          lon: Math.round(lon * 10000) / 10000,
+          zone: zone, tz: -new Date().getTimezoneOffset() / 60
+        });
+        setPlace(p.id);
+      }
+      if (onDone) onDone(true);
+    }, function () {
+      if (onDone) onDone(false); else alert(t('gpsFail'));
+    }, { timeout: 12000, enableHighAccuracy: false, maximumAge: 600000 });
+  }
+
+  function useGeolocation() {
+    detectLocation(function (ok) {
+      if (ok) closeSheet('scrimPlace'); else alert(t('gpsFail'));
+    });
+  }
+
+  function maybeOfferLocation() {
+    var bar = $('geoBar');
+    $('geoTitle').textContent = t('geoTitle');
+    $('geoSub').textContent = t('geoSub');
+    $('geoYes').textContent = t('geoYes');
+    $('geoNo').textContent = t('geoNo');
+
+    var asked = localStorage.getItem('mlcal.geoAsked');
+    var chosen = localStorage.getItem('mlcal.place');
+    if (asked || chosen || !navigator.geolocation) { bar.hidden = true; return; }
+    bar.hidden = false;
+
+    $('geoNo').onclick = function () {
+      localStorage.setItem('mlcal.geoAsked', '1');
+      bar.hidden = true;
+    };
+    $('geoYes').onclick = function () {
+      localStorage.setItem('mlcal.geoAsked', '1');
+      bar.hidden = true;
+      detectLocation(null);
+    };
   }
 
   function saveCustomPlaceFromForm() {
@@ -1047,6 +1139,116 @@
     $('cHelp').textContent = t('cHelp');
   }
 
+  /* ---------------- zoom ----------------
+   * Scales the content itself rather than the browser viewport, so the month
+   * grid reflows to the new size instead of needing to be panned around.
+   * Pinch on touch, ctrl+wheel or the control on desktop, double-tap/click to
+   * reset, and the level is remembered.
+   */
+
+  var ZOOM_MIN = 0.7, ZOOM_MAX = 2.0, ZOOM_STEP = 0.1;
+  var zoomHideTimer = null;
+
+  function getZoom() {
+    var z = parseFloat(localStorage.getItem('mlcal.zoom'));
+    return (isNaN(z) || z < ZOOM_MIN || z > ZOOM_MAX) ? 1 : z;
+  }
+
+  function applyZoom(z, flash) {
+    z = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, Math.round(z * 100) / 100));
+    localStorage.setItem('mlcal.zoom', String(z));
+    // `zoom` reflows the layout (unlike transform: scale), so text stays sharp
+    // and the columns re-fit at the new size. It is applied to the content
+    // inside <main>, not to <main> itself, so the scroll container keeps its
+    // own box and nothing overflows sideways.
+    document.documentElement.style.setProperty('--z', String(z));
+    $('zoomPct').textContent = Math.round(z * 100) + '%';
+    if (flash) showZoomBar();
+    return z;
+  }
+
+  function showZoomBar() {
+    var bar = $('zoomBar');
+    bar.classList.add('show');
+    clearTimeout(zoomHideTimer);
+    // On a narrow screen the bar is transient; on desktop CSS keeps it visible.
+    if (window.matchMedia('(max-width:899px)').matches) {
+      zoomHideTimer = setTimeout(function () { bar.classList.remove('show'); }, 2200);
+    }
+  }
+
+  function nudgeZoom(delta) { applyZoom(getZoom() + delta, true); }
+  function resetZoom() { applyZoom(1, true); }
+
+  function initZoom() {
+    applyZoom(getZoom(), false);
+
+    $('zoomIn').onclick = function () { nudgeZoom(ZOOM_STEP); };
+    $('zoomOut').onclick = function () { nudgeZoom(-ZOOM_STEP); };
+    $('zoomReset').onclick = resetZoom;
+
+    var main = document.querySelector('main');
+
+    // --- pinch ---
+    var pinchStart = 0, zoomStart = 1, pinching = false;
+    function dist(t) {
+      var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY;
+      return Math.sqrt(dx * dx + dy * dy);
+    }
+    main.addEventListener('touchstart', function (e) {
+      if (e.touches.length === 2) {
+        pinching = true;
+        pinchStart = dist(e.touches);
+        zoomStart = getZoom();
+      }
+    }, { passive: true });
+    main.addEventListener('touchmove', function (e) {
+      if (!pinching || e.touches.length !== 2) return;
+      e.preventDefault();
+      var ratio = dist(e.touches) / (pinchStart || 1);
+      applyZoom(zoomStart * ratio, true);
+    }, { passive: false });
+    main.addEventListener('touchend', function (e) {
+      if (e.touches.length < 2) pinching = false;
+    }, { passive: true });
+
+    // iOS Safari drives pinch through gesture events rather than touchmove.
+    var gestureStartZoom = 1;
+    main.addEventListener('gesturestart', function (e) {
+      e.preventDefault(); gestureStartZoom = getZoom();
+    });
+    main.addEventListener('gesturechange', function (e) {
+      e.preventDefault(); applyZoom(gestureStartZoom * e.scale, true);
+    });
+    main.addEventListener('gestureend', function (e) { e.preventDefault(); });
+
+    // --- double tap / double click to reset ---
+    var lastTap = 0;
+    main.addEventListener('touchend', function (e) {
+      if (e.touches.length) return;
+      var now = Date.now();
+      if (now - lastTap < 320 && getZoom() !== 1) { resetZoom(); lastTap = 0; }
+      else lastTap = now;
+    }, { passive: true });
+    main.addEventListener('dblclick', function () { if (getZoom() !== 1) resetZoom(); });
+
+    // --- ctrl/cmd + wheel, and keyboard ---
+    main.addEventListener('wheel', function (e) {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      nudgeZoom(e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP);
+    }, { passive: false });
+
+    document.addEventListener('keydown', function (e) {
+      if (!(e.ctrlKey || e.metaKey)) return;
+      if (e.key === '=' || e.key === '+') { e.preventDefault(); nudgeZoom(ZOOM_STEP); }
+      else if (e.key === '-' || e.key === '_') { e.preventDefault(); nudgeZoom(-ZOOM_STEP); }
+      else if (e.key === '0') { e.preventDefault(); resetZoom(); }
+    });
+
+    if (window.matchMedia('(min-width:900px)').matches) $('zoomBar').classList.add('show');
+  }
+
   /* ---------------- wiring ---------------- */
 
   function fillPlaces(sel, value) {
@@ -1060,13 +1262,26 @@
     sel.value = value;
   }
 
+  function isWide() {
+    return typeof matchMedia === 'function' && matchMedia('(min-width:900px)').matches;
+  }
+
   function refresh() {
     buildMonth();
     renderHeader();
     renderDow();
     renderGrid();
-    if (state.sel && state.sel.y === state.y && state.sel.m === state.m) select(state.sel.y, state.sel.m, state.sel.d);
-    else $('dayPanel').innerHTML = '';
+    if (state.sel && state.sel.y === state.y && state.sel.m === state.m) {
+      select(state.sel.y, state.sel.m, state.sel.d);
+    } else if (isWide()) {
+      // On a wide screen the detail lives in a side column, so leaving it blank
+      // would just be a hole. Show today if it is in view, otherwise the 1st.
+      var n = new Date();
+      var d = (n.getFullYear() === state.y && n.getMonth() + 1 === state.m) ? n.getDate() : 1;
+      select(state.y, state.m, d);
+    } else {
+      $('dayPanel').innerHTML = '';
+    }
   }
 
   function shift(delta) {
@@ -1176,6 +1391,9 @@
       if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 2 && $('v-cal').classList.contains('on')) shift(dx < 0 ? 1 : -1);
       x0 = null;
     }, { passive: true });
+
+    initZoom();
+    maybeOfferLocation();
 
     var n = new Date();
     $('bDate').value = '1990-01-01';

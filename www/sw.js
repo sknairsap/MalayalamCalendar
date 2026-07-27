@@ -1,5 +1,5 @@
 /* Service worker — offline cache + birthday reminder notifications. */
-var CACHE = 'mlcal-v4';
+var CACHE = 'mlcal-v6';
 var ASSETS = [
   './', './index.html', './app.js', './panchang.js', './festivals.js',
   './birthdays.js', './places.js', './manifest.webmanifest',

@@ -13,6 +13,7 @@
 <title>മലയാളം കലണ്ടർ · Malayalam Calendar</title>
 <style>
 :root{
+  --z:1;
   --bg:#fbf6ec; --card:#fffdf8; --ink:#2b2118; --muted:#8a7a68;
   --maroon:#8b1a1a; --maroon-dk:#6d1414; --gold:#c9992a; --gold-lt:#f2e3bd;
   --line:#e6dcc8; --red:#c62828; --green:#2e6b45; --blue:#1f5f8b;
@@ -59,8 +60,9 @@ header{
 .seg button.on{background:rgba(255,255,255,.28);opacity:1;font-weight:600}
 
 main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:8px}
-.view{display:none;padding:10px 10px 20px}
+.view{display:none;padding:10px 10px 20px;zoom:var(--z)}
 .view.on{display:block}
+.sheet{zoom:var(--z)}
 
 /* ---------- calendar grid ---------- */
 .dow{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:4px}
@@ -263,6 +265,97 @@ button.ghost{
 .placelist .rm{color:var(--muted);font-size:14px;padding:0 4px;flex:none}
 .emptyhit{padding:14px;text-align:center;color:var(--muted);font-size:13px}
 
+/* ---------- first-run location offer ---------- */
+.geobar{
+  display:flex;align-items:center;gap:9px;flex-wrap:wrap;
+  background:var(--gold-lt);border-radius:12px;padding:10px 12px;margin-bottom:9px
+}
+.geobar[hidden]{display:none}
+.geobar .gtxt{flex:1;min-width:170px;line-height:1.35}
+.geobar b{display:block;font-size:13px}
+.geobar span{font-size:11.5px;color:var(--muted)}
+.geobar button{
+  border:0;border-radius:9px;padding:8px 13px;font-family:inherit;font-weight:700;
+  font-size:12.5px;cursor:pointer;flex:none
+}
+.geobar .gyes{background:var(--maroon);color:#fff}
+.geobar .gno{background:transparent;color:var(--muted)}
+
+/* ---------- Kerala comparison ---------- */
+.kerala{
+  border:1px solid var(--gold);border-radius:11px;padding:9px 11px;margin-top:10px;
+  background:transparent
+}
+.kerala b{font-size:12.5px;color:var(--maroon);display:block;margin-bottom:2px}
+.kerala .kv2{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:12px;margin-top:5px}
+.kerala .kv2 span:nth-child(odd){color:var(--muted)}
+.kerala .kv2 span:nth-child(even){text-align:right;font-weight:600}
+.kerala p{margin:5px 0 0;font-size:11px;color:var(--muted);line-height:1.45}
+
+/* ---------- zoom control ---------- */
+.zoombar{
+  position:fixed;right:12px;z-index:30;display:flex;align-items:center;
+  bottom:calc(var(--safe-b) + 66px);
+  background:var(--card);border:1px solid var(--line);border-radius:99px;
+  box-shadow:0 3px 12px rgba(0,0,0,.16);overflow:hidden;
+  opacity:0;pointer-events:none;transition:opacity .18s
+}
+.zoombar.show{opacity:1;pointer-events:auto}
+.zoombar button{
+  background:none;border:0;color:var(--ink);font-family:inherit;font-size:17px;
+  width:36px;height:34px;cursor:pointer;line-height:1
+}
+.zoombar button:active{background:var(--gold-lt)}
+.zoombar #zoomReset{
+  width:auto;padding:0 9px;font-size:11.5px;font-weight:700;color:var(--maroon);
+  border-left:1px solid var(--line);border-right:1px solid var(--line)
+}
+
+/* ---------- wide screens ---------- */
+@media (min-width:900px){
+  #app{max-width:1360px}
+  header{order:0;padding:14px 20px 12px}
+  nav{
+    order:1;grid-template-columns:repeat(5,auto);justify-content:center;
+    border-top:0;border-bottom:1px solid var(--line);padding-bottom:0;gap:2px
+  }
+  nav button{flex-direction:row;gap:8px;padding:11px 20px;font-size:13.5px}
+  nav svg{width:18px;height:18px}
+  main{order:2}
+
+  .hrow h1,.titlebtn{font-size:17px}
+  .mal-month{font-size:22px}
+  .kollam{font-size:13px}
+
+  .view{padding:16px 20px 28px}
+  /* calendar: grid on the left, the selected day pinned on the right */
+  #v-cal.on{
+    display:grid;grid-template-columns:minmax(0,1fr) 380px;
+    gap:20px;align-items:start
+  }
+  .calside{position:sticky;top:0}
+  .calside .card:first-child{margin-top:0}
+  .cell{min-height:112px;border-radius:11px;padding:6px 7px 7px}
+  .g{font-size:21px}
+  .m{font-size:13px}
+  .nak .nk{font-size:11.5px}
+  .nak .nk.n2{font-size:11px}
+  .fes{font-size:10.5px}
+  .dow div{font-size:13px;padding:6px 0}
+  .dots{top:25px;right:7px}
+  .dot{width:6px;height:6px}
+  .moonglyph{bottom:5px;right:6px}
+  /* the reading views stay a comfortable column width */
+  #v-today,#v-star,#v-about,#v-moon{max-width:760px;margin:0 auto}
+  .zoombar{bottom:calc(var(--safe-b) + 16px);opacity:1;pointer-events:auto}
+  .sheet{border-radius:18px;margin-bottom:24px;max-width:520px}
+  .scrim{align-items:center}
+}
+@media (min-width:1180px){
+  #v-today,#v-star,#v-about,#v-moon{max-width:860px}
+  .cell{min-height:124px}
+}
+
 /* ---------- tab bar ---------- */
 nav{
   flex:none;display:grid;grid-template-columns:repeat(5,1fr);
@@ -313,14 +406,24 @@ nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;st
   <main>
     <!-- ===== Calendar ===== -->
     <section class="view on" id="v-cal">
-      <div class="dow" id="dow"></div>
-      <div class="grid" id="grid"></div>
-      <div class="legend">
-        <span><i class="dot major" style="display:inline-block"></i> <b id="lg1">Festival</b></span>
-        <span><i class="dot vrata" style="display:inline-block"></i> <b id="lg2">Vratam</b></span>
-        <span><i class="dot temple" style="display:inline-block"></i> <b id="lg3">Observance</b></span>
+      <div class="geobar" id="geoBar" hidden>
+        <div class="gtxt">
+          <b id="geoTitle">Use your location?</b>
+          <span id="geoSub">Sunrise, and so the day's star, depends on where you are.</span>
+        </div>
+        <button class="gno" id="geoNo">Not now</button>
+        <button class="gyes" id="geoYes">Allow</button>
       </div>
-      <div id="dayPanel"></div>
+      <div class="calmain">
+        <div class="dow" id="dow"></div>
+        <div class="grid" id="grid"></div>
+        <div class="legend">
+          <span><i class="dot major" style="display:inline-block"></i> <b id="lg1">Festival</b></span>
+          <span><i class="dot vrata" style="display:inline-block"></i> <b id="lg2">Vratam</b></span>
+          <span><i class="dot temple" style="display:inline-block"></i> <b id="lg3">Observance</b></span>
+        </div>
+      </div>
+      <div class="calside" id="dayPanel"></div>
     </section>
 
     <!-- ===== Today ===== -->
@@ -425,6 +528,16 @@ nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;st
           restriction, not a setting.
         </p>
         <div class="hr"></div>
+        <h2 style="font-size:13.5px">Why the star changes with the location</h2>
+        <p class="small">
+          The day's star is the nakshatra running at <em>local sunrise</em>, so it depends
+          on where you are. On 22 January 2021, Bharani ended at 6:41 PM IST: Thrissur's
+          sunrise fell inside it, giving Bharani, while Dallas's sunrise came sixteen
+          minutes after it ended, giving Karthika. Both are right for their own sky.
+          Mathrubhumi and Manorama print Kerala timings, so when you are abroad and the
+          two differ, the day detail shows the Kerala star alongside yours.
+        </p>
+        <div class="hr"></div>
         <h2 style="font-size:13.5px">Why most dates show two stars</h2>
         <p class="small">
           A nakshatra lasts roughly 24 hours 24 minutes, so on most calendar dates one
@@ -473,7 +586,17 @@ nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;st
           town you want is not in the list.
         </p>
         <div class="hr"></div>
-        <p class="small" id="verLine">Version 1.3.1</p>
+        <h2 style="font-size:13.5px">Zoom</h2>
+        <p class="small">
+          Pinch anywhere on the calendar to scale it between 70% and 200%, and
+          double-tap to snap back to 100%. On a computer use the −/+ control at the
+          bottom right, Ctrl (or ⌘) with the scroll wheel, or Ctrl/⌘ with the + − 0
+          keys. The level is remembered. Zooming reflows the layout rather than
+          magnifying a picture of it, so text stays sharp and the month grid re-fits
+          the width at any size.
+        </p>
+        <div class="hr"></div>
+        <p class="small" id="verLine">Version 1.5.0</p>
       </div>
     </section>
   </main>
@@ -547,6 +670,12 @@ nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;st
       <span data-t="tabAbout">About</span>
     </button>
   </nav>
+
+  <div class="zoombar" id="zoomBar" aria-label="Zoom">
+    <button id="zoomOut" aria-label="Zoom out">−</button>
+    <button id="zoomReset" aria-label="Reset zoom"><span id="zoomPct">100%</span></button>
+    <button id="zoomIn" aria-label="Zoom in">+</button>
+  </div>
 </div>
 
 <script src="places.js"></script>

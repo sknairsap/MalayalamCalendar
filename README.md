@@ -23,7 +23,7 @@ malayalam-calendar/
 │   ├── manifest.webmanifest  makes it installable
 │   ├── sw.js                 service worker → works fully offline
 │   └── icons/                app icons (192 / 512 / 1024 / maskable)
-├── test/verify.js            92 regression checks against published data
+├── test/verify.js           109 regression checks against published data
 ├── capacitor.config.json     native app configuration
 ├── package.json
 └── README.md
@@ -43,8 +43,9 @@ malayalam-calendar/
 - **194 locations, plus your own** — 92 Kerala towns (every district HQ, taluk
   town and the main temple towns), 36 other Indian cities, and the Gulf, Europe,
   Americas, Asia-Pacific and Africa cities where Malayalees live. Searchable. If
-  yours is missing, add it by name and coordinates, or tap *Use my current
-  location*. Custom places are saved and behave exactly like built-in ones.
+  yours is missing, add it by name and coordinates, or let the app detect it —
+  on first launch it offers to, and a detected position is matched to the nearest
+  known town so it gets a real name. Custom places behave like built-in ones.
 - **Moon** — phase glyph in every day cell, illumination and moon age in the day
   detail, moonrise and moonset, a Moon tab with the four quarters of the current
   lunation, upcoming Pournami and Amavasi, and eclipses for the next two years.
@@ -55,6 +56,13 @@ malayalam-calendar/
 - **Saved birthdays with reminders** — save people and get a notification on their
   Malayalam star birthday, their calendar date, or both, with an optional few days'
   notice. Saved birthdays also appear on the calendar grid.
+- **Works on a phone or a wide screen** — on desktop the tabs move under the
+  header, the month grid stretches to fill the window and the selected day sits in
+  a sticky side column instead of below the fold.
+- **Zoom** — pinch to scale between 70% and 200%, double-tap to reset. On desktop
+  there is a −/+ control at the bottom right, plus Ctrl/⌘ with the scroll wheel or
+  the + − 0 keys. Zooming reflows the layout rather than magnifying it, so text
+  stays sharp. The level is remembered between sessions.
 - **Malayalam and English** — one tap to switch.
 - **Offline** — after the first load the app never touches the network.
 
@@ -239,6 +247,19 @@ Pooradam takes over until 11:13 AM the next morning. Sunrise was 6:24 AM, so
 Pooradam. The sunrise convention labels the *day* in a panchangam; it does not
 determine a *person's* star.
 
+**Which star belongs to a date.** The first star listed is the one running at
+*local sunrise* — that is the day's star in every Kerala calendar. Because
+sunrise depends on where you are, so does the answer, and two places in different
+timezones can legitimately disagree.
+
+A worked example, 22 January 2021. Bharani ended at 6:41 PM IST. Sunrise in
+Thrissur was 6:48 AM IST, well inside Bharani, so Thrissur's star was Bharani.
+Sunrise in Dallas was 7:27 AM CST — which is 6:57 PM IST, sixteen minutes after
+Bharani ended — so Dallas's star was Karthika. Neither is wrong; they are
+different skies. Whenever the selected place is outside Indian time and its star
+differs from Kerala's, the day detail says so and gives both, because Mathrubhumi
+and Manorama always print Kerala timings.
+
 **How many stars a date has.** A nakshatra lasts about 24 hours 24 minutes on
 average, so on most calendar dates one ends and the next begins — the app lists
 both, with the end time of each. About 14 dates a year are covered by a single
@@ -263,7 +284,7 @@ nakshatra longer than 24 hours yields one birthday rather than two.
 
 ## Accuracy
 
-`npm test` checks 92 computed values against independently published data:
+`npm test` checks 109 computed values against independently published data:
 
 | Check | Result |
 |---|---|
@@ -282,6 +303,8 @@ nakshatra longer than 24 hours yields one birthday rather than two.
 | Daylight saving for London / New York / Sydney | correct in both seasons |
 | Malayalam day sequence at the 1900 end of the range | no gaps |
 | Every built-in place: valid zone, coordinates, unique id | 194 of 194 |
+| Dallas vs Thrissur on 22 Jan 2021 | correctly disagree |
+| Coordinate → nearest town matching | exact for Thrissur, Kochi, Dubai, Dallas |
 
 **Known limits.** A festival whose date hinges on a tithi boundary can differ by
 a day from any particular almanac — traditional panchangams disagree with each

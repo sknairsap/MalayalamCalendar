@@ -567,6 +567,27 @@
     { id: 'tvm', name: 'Thiruvananthapuram', ml: 'തിരുവനന്തപുരം', lat: 8.5241, lon: 76.9366, zone: 'Asia/Kolkata', tz: 5.5 }
   ];
 
+  // Great-circle distance in km.
+  function distanceKm(aLat, aLon, bLat, bLon) {
+    var R = 6371, toRad = Math.PI / 180;
+    var dLat = (bLat - aLat) * toRad, dLon = (bLon - aLon) * toRad;
+    var la1 = aLat * toRad, la2 = bLat * toRad;
+    var h = Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+            Math.cos(la1) * Math.cos(la2) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+  }
+
+  // Closest known location to a coordinate — used to give a detected position
+  // a real town name without any network lookup.
+  function nearestPlace(lat, lon) {
+    var best = null, bestD = Infinity;
+    for (var i = 0; i < PLACES.length; i++) {
+      var d = distanceKm(lat, lon, PLACES[i].lat, PLACES[i].lon);
+      if (d < bestD) { bestD = d; best = PLACES[i]; }
+    }
+    return { place: best, km: bestD };
+  }
+
   // Callers can extend the list at runtime (used for user-defined places).
   function setPlaces(list) { PLACES = list; root.Panchang.PLACES = PLACES; }
   function placeById(id) {
@@ -952,13 +973,18 @@
       return norm360(moonSidereal(x) - (nakIdx + 1) * (360 / 27) + 180);
     }, 180, ref, ref + 2);
 
-    // Every nakshatra that is running at some point during this calendar date
-    // (local midnight to local midnight), each with the instant it ends.
-    // Most days have one; when a nakshatra ends during the day the next one is
-    // also active, and a printed Malayalam calendar lists both.
+    // The nakshatras printed against this date: the one running at LOCAL
+    // SUNRISE first — that is the day's star in every Kerala calendar — then
+    // any further one that begins before the date is out.
+    //
+    // Anchoring at sunrise rather than midnight matters: it is what makes the
+    // list depend on where you are. Two places in different timezones keep
+    // different sunrises, so their day's star can legitimately differ.
     var nakList = [];
-    var scan = mid, sguard = 0;
-    while (scan < mid + 1 && sguard++ < 5) {
+    var scan = (sunrise !== null) ? sunrise : mid + 0.25;
+    var dayEnd = mid + 1;                       // local midnight ending the date
+    var sguard = 0;
+    while (sguard++ < 5) {
       var ix = Math.floor(moonSidereal(scan) / (360 / 27));
       var e2 = (function (target) {
         return solveAngle(function (x) {
@@ -967,6 +993,7 @@
       })(ix + 1);
       if (e2 === null) break;
       nakList.push({ index: ix, name: NAKSHATRA[ix], end: e2 });
+      if (e2 >= dayEnd) break;                  // the next one belongs to tomorrow
       scan = e2 + 1e-6;
     }
     if (!nakList.length) nakList = [{ index: nakIdx, name: NAKSHATRA[nakIdx], end: nakEnd }];
@@ -1201,6 +1228,8 @@
     PLACES: PLACES,
     setPlaces: setPlaces,
     placeById: placeById,
+    nearestPlace: nearestPlace,
+    distanceKm: distanceKm,
     tzAt: tzAt,
     tzNum: tzNum,
     zoneOffset: zoneOffset,
