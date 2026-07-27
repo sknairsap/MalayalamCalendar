@@ -1,0 +1,27 @@
+{
+  "name": "malayalam-calendar",
+  "version": "1.0.0",
+  "description": "Gregorian calendar with the Malayalam (Kollavarsham) date, nakshatra and full Drik panchangam embedded. Fully offline.",
+  "private": true,
+  "scripts": {
+    "start": "npx --yes serve www -l 5173",
+    "test": "node test/verify.js",
+    "cap:add:android": "npx cap add android",
+    "cap:add:ios": "npx cap add ios",
+    "cap:sync": "npx cap sync",
+    "android": "npx cap sync android && npx cap open android",
+    "ios": "npx cap sync ios && npx cap open ios",
+    "apk:debug": "npx cap sync android && cd android && ./gradlew assembleDebug && echo 'APK -> android/app/build/outputs/apk/debug/app-debug.apk'",
+    "aab:release": "npx cap sync android && cd android && ./gradlew bundleRelease && echo 'AAB -> android/app/build/outputs/bundle/release/app-release.aab'"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.2.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.2.0",
+    "@capacitor/core": "^6.2.0",
+    "@capacitor/ios": "^6.2.0",
+    "@capacitor/splash-screen": "^6.0.3",
+    "@capacitor/status-bar": "^6.0.2"
+  }
+}

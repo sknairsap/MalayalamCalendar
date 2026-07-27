@@ -1,0 +1,785 @@
+/* =====================================================================
+ * panchang.js — Offline Drik (sidereal / Lahiri) Panchangam engine
+ * for the Malayalam (Kollavarsham) calendar.
+ *
+ * No network, no API keys. All astronomy computed on device.
+ *
+ * References:
+ *   Jean Meeus, "Astronomical Algorithms", 2nd ed.
+ *     ch. 25 (Solar coordinates), ch. 47 (Position of the Moon),
+ *     ch. 22 (Nutation), ch. 15 (Rising/Setting).
+ *   Lahiri (Chitrapaksha) ayanamsa — Indian Astronomical Ephemeris.
+ *   Kerala month-start rule: aparahna (4th of 5 equal day-parts).
+ * ===================================================================== */
+(function (root) {
+  'use strict';
+
+  var DEG = Math.PI / 180;
+  var RAD = 180 / Math.PI;
+
+  function sin(d) { return Math.sin(d * DEG); }
+  function cos(d) { return Math.cos(d * DEG); }
+  function tan(d) { return Math.tan(d * DEG); }
+  function norm360(x) { x = x % 360; return x < 0 ? x + 360 : x; }
+  function norm180(x) { x = norm360(x); return x > 180 ? x - 360 : x; }
+
+  /* ---------------- Julian Day ---------------- */
+
+  // y, m, d are UTC calendar values; d may be fractional.
+  function julianDay(y, m, d) {
+    if (m <= 2) { y -= 1; m += 12; }
+    var A = Math.floor(y / 100);
+    var B = 2 - A + Math.floor(A / 4);           // Gregorian
+    return Math.floor(365.25 * (y + 4716)) +
+           Math.floor(30.6001 * (m + 1)) + d + B - 1524.5;
+  }
+
+  function jdFromDateUTC(dt) {
+    return julianDay(
+      dt.getUTCFullYear(), dt.getUTCMonth() + 1,
+      dt.getUTCDate() + (dt.getUTCHours() + dt.getUTCMinutes() / 60 +
+        dt.getUTCSeconds() / 3600) / 24
+    );
+  }
+
+  function jdToDateUTC(jd) {
+    return new Date((jd - 2440587.5) * 86400000);
+  }
+
+  // Approximate Delta-T (TT - UT) in seconds. Espenak/Meeus polynomials.
+  function deltaT(jd) {
+    var y = 2000 + (jd - 2451545.0) / 365.2425;
+    var t, u;
+    if (y >= 2005 && y < 2050) { t = y - 2000; return 62.92 + 0.32217 * t + 0.005589 * t * t; }
+    if (y >= 1986 && y < 2005) {
+      t = y - 2000;
+      return 63.86 + 0.3345 * t - 0.060374 * t * t + 0.0017275 * t * t * t +
+             0.000651814 * Math.pow(t, 4) + 0.00002373599 * Math.pow(t, 5);
+    }
+    if (y >= 1961 && y < 1986) { t = y - 1975; return 45.45 + 1.067 * t - t * t / 260 - t * t * t / 718; }
+    if (y >= 1941 && y < 1961) { t = y - 1950; return 29.07 + 0.407 * t - t * t / 233 + t * t * t / 2547; }
+    if (y >= 1920 && y < 1941) { t = y - 1920; return 21.20 + 0.84493 * t - 0.076100 * t * t + 0.0020936 * t * t * t; }
+    if (y >= 1900 && y < 1920) { t = y - 1900; return -2.79 + 1.494119 * t - 0.0598939 * t * t + 0.0061966 * t * t * t - 0.000197 * Math.pow(t, 4); }
+    if (y >= 1860 && y < 1900) { t = y - 1860; return 7.62 + 0.5737 * t - 0.251754 * t * t + 0.01680668 * t * t * t - 0.0004473624 * Math.pow(t, 4) + t * t * t * t * t / 233174; }
+    if (y >= 2050 && y < 2150) { u = (y - 1820) / 100; return -20 + 32 * u * u - 0.5628 * (2150 - y); }
+    u = (y - 1820) / 100;
+    return -20 + 32 * u * u;
+  }
+
+  function jdTT(jdUT) { return jdUT + deltaT(jdUT) / 86400; }
+
+  /* ---------------- Nutation & obliquity ---------------- */
+
+  function nutation(T) {
+    var Om = 125.04452 - 1934.136261 * T + 0.0020708 * T * T + T * T * T / 450000;
+    var Ls = 280.4665 + 36000.7698 * T;
+    var Lm = 218.3165 + 481267.8813 * T;
+    var dpsi = (-17.20 * sin(Om) - 1.32 * sin(2 * Ls) - 0.23 * sin(2 * Lm) + 0.21 * sin(2 * Om)) / 3600;
+    var deps = (9.20 * cos(Om) + 0.57 * cos(2 * Ls) + 0.10 * cos(2 * Lm) - 0.09 * cos(2 * Om)) / 3600;
+    return { dpsi: dpsi, deps: deps, omega: Om };
+  }
+
+  function meanObliquity(T) {
+    var U = T / 100;
+    return 23.43929111 - (4680.93 * U + 1.55 * U * U - 1999.25 * Math.pow(U, 3) -
+      51.38 * Math.pow(U, 4) - 249.67 * Math.pow(U, 5) - 39.05 * Math.pow(U, 6) +
+      7.12 * Math.pow(U, 7) + 27.87 * Math.pow(U, 8) + 5.79 * Math.pow(U, 9) +
+      2.45 * Math.pow(U, 10)) / 3600;
+  }
+
+  /* ---------------- Sun (VSOP87D, Meeus Appendix III) ----------------
+   * Earth heliocentric longitude / radius vector, truncated to ~1 arcsec.
+   * Each row is [A, B, C]; series value = SUM A*cos(B + C*tau).
+   * ------------------------------------------------------------------ */
+
+  var EARTH_L0 = [
+    [175347046,0,0],[3341656,4.6692568,6283.07585],[34894,4.6261,12566.1517],
+    [3497,2.7441,5753.3849],[3418,2.8289,3.5231],[3136,3.6277,77713.7715],
+    [2676,4.4181,7860.4194],[2343,6.1352,3930.2097],[1324,0.7425,11506.7698],
+    [1273,2.0371,529.691],[1199,1.1096,1577.3435],[990,5.233,5884.927],
+    [902,2.045,26.298],[857,3.508,398.149],[780,1.179,5223.694],
+    [753,2.533,5507.553],[505,4.583,18849.228],[492,4.205,775.523],
+    [357,2.92,0.067],[317,5.849,11790.629],[284,1.899,796.298],
+    [271,0.315,10977.079],[243,0.345,5486.778],[206,4.806,2544.314],
+    [205,1.869,5573.143],[202,2.458,6069.777],[156,0.833,213.299],
+    [132,3.411,2942.463],[126,1.083,20.775],[115,0.645,0.98],
+    [103,0.636,4694.003],[102,0.976,15720.839],[102,4.267,7.114],
+    [99,6.21,2146.17],[98,0.68,155.42],[86,5.98,161000.69],
+    [85,1.30,6275.96],[85,3.67,71430.70],[80,1.81,17260.15],
+    [79,3.04,12036.46],[75,1.76,5088.63],[74,3.50,3154.69],
+    [74,4.68,801.82],[70,0.83,9437.76],[62,3.98,8827.39],
+    [61,1.82,7084.90],[57,2.78,6286.60],[56,4.39,14143.50],
+    [56,3.47,6279.55],[52,0.19,12139.55],[52,1.33,1748.02],
+    [51,0.28,5856.48],[49,0.49,1194.45],[41,5.37,8429.24],
+    [41,2.40,19651.05],[39,6.17,10447.39],[37,6.04,10213.29],
+    [37,2.57,1059.38],[36,1.71,2352.87],[36,1.78,6812.77],
+    [33,0.59,17789.85],[30,0.44,83996.85],[30,2.74,1349.87],[25,3.16,4690.48]
+  ];
+  var EARTH_L1 = [
+    [628331966747,0,0],[206059,2.678235,6283.07585],[4303,2.6351,12566.1517],
+    [425,1.59,3.523],[119,5.796,26.298],[109,2.966,1577.344],
+    [93,2.59,18849.23],[72,1.14,529.69],[68,1.87,398.15],
+    [67,4.41,5507.55],[59,2.89,5223.69],[56,2.17,155.42],
+    [45,0.40,796.30],[36,0.47,775.52],[29,2.65,7.11],
+    [21,5.34,0.98],[19,1.85,5486.78],[19,4.97,213.30],
+    [17,2.99,6275.96],[16,0.03,2544.31],[16,1.43,2146.17],
+    [15,1.21,10977.08],[12,2.83,1748.02],[12,3.26,5088.63],
+    [12,5.27,1194.45],[12,2.08,4694.00],[11,0.77,553.57],
+    [10,1.30,6286.60],[10,4.24,1349.87],[9,2.70,242.73],
+    [9,5.64,951.72],[8,5.30,2352.87],[6,2.65,9437.76],[6,4.67,4690.48]
+  ];
+  var EARTH_L2 = [
+    [52919,0,0],[8720,1.0721,6283.0758],[309,0.867,12566.152],
+    [27,0.05,3.52],[16,5.19,26.30],[16,3.68,155.42],[10,0.76,18849.23],
+    [9,2.06,77713.77],[7,0.83,775.52],[5,4.66,1577.34],[4,1.03,7.11],
+    [4,3.44,5573.14],[3,5.14,796.30],[3,6.05,5507.55],[3,1.19,242.73],
+    [3,6.12,529.69],[3,0.31,398.15],[3,2.28,553.57],[2,4.38,5223.69],
+    [2,3.75,0.98]
+  ];
+  var EARTH_L3 = [
+    [289,5.844,6283.076],[35,0,0],[17,5.49,12566.15],[3,5.20,155.42],
+    [1,4.72,3.52],[1,5.30,18849.23],[1,5.97,242.73]
+  ];
+  var EARTH_L4 = [[114,3.142,0],[8,4.13,6283.08],[1,3.84,12566.15]];
+  var EARTH_L5 = [[1,3.14,0]];
+
+  var EARTH_R0 = [
+    [100013989,0,0],[1670700,3.0984635,6283.07585],[13956,3.05525,12566.1517],
+    [3084,5.1985,77713.7715],[1628,1.1739,5753.3849],[1576,2.8469,7860.4194],
+    [925,5.453,11506.770],[542,4.564,3930.210],[472,3.661,5884.927],
+    [346,0.964,5507.553],[329,5.900,5223.694],[307,0.299,5573.143],
+    [243,4.273,11790.629],[212,5.847,1577.344],[186,5.022,10977.079],
+    [175,3.012,18849.228],[110,5.055,5486.778],[98,0.89,6069.78],
+    [86,5.69,15720.84],[86,1.27,161000.69],[65,0.27,17260.15],
+    [63,0.92,529.69],[57,2.01,83996.85],[56,5.24,71430.70],
+    [49,3.25,2544.31],[47,2.58,775.52],[45,5.54,9437.76],
+    [43,6.01,6275.96],[39,5.36,4694.00],[38,2.39,8827.39],
+    [37,0.83,19651.05],[37,4.90,12139.55],[36,1.67,12036.46],
+    [35,1.84,2942.46],[33,0.24,7084.90],[32,0.18,5088.63],
+    [32,1.78,398.15],[28,1.21,6286.60],[28,1.90,6279.55],[26,4.59,10447.39]
+  ];
+  var EARTH_R1 = [
+    [103019,1.107490,6283.075850],[1721,1.0644,12566.1517],[702,3.142,0],
+    [32,1.02,18849.23],[31,2.84,5507.55],[25,1.32,5223.69],
+    [18,1.42,1577.34],[10,5.91,10977.08],[9,1.42,6275.96],[9,0.27,5486.78]
+  ];
+  var EARTH_R2 = [
+    [4359,5.7846,6283.0758],[124,5.579,12566.152],[12,3.14,0],
+    [9,3.63,77713.77],[6,1.87,5573.14],[3,5.47,18849.23]
+  ];
+  var EARTH_R3 = [[145,4.273,6283.076],[7,3.92,12566.15]];
+  var EARTH_R4 = [[4,2.56,6283.08]];
+
+  var EARTH_B0 = [
+    [280,3.199,84334.662],[102,5.422,5507.553],[80,3.88,5223.69],
+    [44,3.70,2352.87],[32,4.00,1577.34]
+  ];
+  var EARTH_B1 = [[9,3.90,5507.55],[6,1.73,5223.69]];
+
+  function vsopSum(terms, tau) {
+    var s = 0;
+    for (var i = 0; i < terms.length; i++) s += terms[i][0] * Math.cos(terms[i][1] + terms[i][2] * tau);
+    return s;
+  }
+  function vsopSeries(sets, tau) {
+    var v = 0, p = 1;
+    for (var i = 0; i < sets.length; i++) { v += vsopSum(sets[i], tau) * p; p *= tau; }
+    return v / 1e8;
+  }
+
+  // Apparent geocentric longitude of the Sun (deg), tropical (equinox of date).
+  // Accuracy ~1 arcsecond.
+  function sunLongitude(jdtt) {
+    var tau = (jdtt - 2451545.0) / 365250;
+    var T = (jdtt - 2451545.0) / 36525;
+
+    var L = vsopSeries([EARTH_L0, EARTH_L1, EARTH_L2, EARTH_L3, EARTH_L4, EARTH_L5], tau) * RAD;
+    var B = vsopSeries([EARTH_B0, EARTH_B1], tau) * RAD;
+    var R = vsopSeries([EARTH_R0, EARTH_R1, EARTH_R2, EARTH_R3, EARTH_R4], tau);
+
+    // Geocentric (Sun as seen from Earth)
+    var theta = norm360(L + 180);
+    // VSOP87 dynamical ecliptic -> FK5
+    var Lp = theta - 1.397 * T - 0.00031 * T * T;
+    theta += -0.09033 / 3600;
+    // (latitude correction omitted — Sun's ecliptic latitude < 1", irrelevant here)
+
+    var nut = nutation(T);
+    var aberration = -20.4898 / (3600 * R);
+    return norm360(theta + nut.dpsi + aberration);
+  }
+
+  function sunRadiusVector(jdtt) {
+    return vsopSeries([EARTH_R0, EARTH_R1, EARTH_R2, EARTH_R3, EARTH_R4],
+      (jdtt - 2451545.0) / 365250);
+  }
+
+  // Apparent declination + equation of time helper values for rise/set.
+  function sunApparent(jdtt) {
+    var T = (jdtt - 2451545.0) / 36525;
+    var lam = sunLongitude(jdtt);
+    var nut = nutation(T);
+    var eps = meanObliquity(T) + nut.deps + 0.00256 * cos(nut.omega);
+    var ra = norm360(Math.atan2(cos(eps) * sin(lam), cos(lam)) * RAD);
+    var dec = Math.asin(sin(eps) * sin(lam)) * RAD;
+    return { lambda: lam, ra: ra, dec: dec, eps: eps };
+  }
+
+  /* ---------------- Moon (Meeus ch.47, 60 periodic terms) ---------------- */
+
+  var MOON_TERMS = [
+    [0, 0, 1, 0, 6288774], [2, 0, -1, 0, 1274027], [2, 0, 0, 0, 658314],
+    [0, 0, 2, 0, 213618], [0, 1, 0, 0, -185116], [0, 0, 0, 2, -114332],
+    [2, 0, -2, 0, 58793], [2, -1, -1, 0, 57066], [2, 0, 1, 0, 53322],
+    [2, -1, 0, 0, 45758], [0, 1, -1, 0, -40923], [1, 0, 0, 0, -34720],
+    [0, 1, 1, 0, -30383], [2, 0, 0, -2, 15327], [0, 0, 1, 2, -12528],
+    [0, 0, 1, -2, 10980], [4, 0, -1, 0, 10675], [0, 0, 3, 0, 10034],
+    [4, 0, -2, 0, 8548], [2, 1, -1, 0, -7888], [2, 1, 0, 0, -6766],
+    [1, 0, -1, 0, -5163], [1, 1, 0, 0, 4987], [2, -1, 1, 0, 4036],
+    [2, 0, 2, 0, 3994], [4, 0, 0, 0, 3861], [2, 0, -3, 0, 3665],
+    [0, 1, -2, 0, -2689], [2, 0, -1, 2, -2602], [2, -1, -2, 0, 2390],
+    [1, 0, 1, 0, -2348], [2, -2, 0, 0, 2236], [0, 1, 2, 0, -2120],
+    [0, 2, 0, 0, -2069], [2, -2, -1, 0, 2048], [2, 0, 1, -2, -1773],
+    [2, 0, 0, 2, -1595], [4, -1, -1, 0, 1215], [0, 0, 2, 2, -1110],
+    [3, 0, -1, 0, -892], [2, 1, 1, 0, -810], [4, -1, -2, 0, 759],
+    [0, 2, -1, 0, -713], [2, 2, -1, 0, -700], [2, 1, -2, 0, 691],
+    [2, -1, 0, -2, 596], [4, 0, 1, 0, 549], [0, 0, 4, 0, 537],
+    [4, -1, 0, 0, 520], [1, 0, -2, 0, -487], [2, 1, 0, -2, -399],
+    [0, 0, 2, -2, -381], [1, 1, 1, 0, 351], [3, 0, -2, 0, -340],
+    [4, 0, -3, 0, 330], [2, -1, 2, 0, 327], [0, 2, 1, 0, -323],
+    [1, 1, -1, 0, 299], [2, 0, 3, 0, 294], [2, 0, -1, -2, 0]
+  ];
+
+  // Apparent geocentric longitude of the Moon (deg), tropical of date.
+  function moonLongitude(jdtt) {
+    var T = (jdtt - 2451545.0) / 36525;
+    var T2 = T * T, T3 = T2 * T, T4 = T3 * T;
+
+    var Lp = 218.3164477 + 481267.88123421 * T - 0.0015786 * T2 + T3 / 538841 - T4 / 65194000;
+    var D  = 297.8501921 + 445267.1114034 * T - 0.0018819 * T2 + T3 / 545868 - T4 / 113065000;
+    var M  = 357.5291092 + 35999.0502909 * T - 0.0001536 * T2 + T3 / 24490000;
+    var Mp = 134.9633964 + 477198.8675055 * T + 0.0087414 * T2 + T3 / 69699 - T4 / 14712000;
+    var F  =  93.2720950 + 483202.0175233 * T - 0.0036539 * T2 - T3 / 3526000 + T4 / 863310000;
+
+    var A1 = 119.75 + 131.849 * T;
+    var A2 =  53.09 + 479264.290 * T;
+    var E  = 1 - 0.002516 * T - 0.0000074 * T2;
+
+    var sumL = 0;
+    for (var i = 0; i < MOON_TERMS.length; i++) {
+      var t = MOON_TERMS[i];
+      var arg = t[0] * D + t[1] * M + t[2] * Mp + t[3] * F;
+      var coef = t[4];
+      if (t[1] === 1 || t[1] === -1) coef *= E;
+      else if (t[1] === 2 || t[1] === -2) coef *= E * E;
+      sumL += coef * sin(arg);
+    }
+    sumL += 3958 * sin(A1) + 1962 * sin(Lp - F) + 318 * sin(A2);
+
+    var lam = Lp + sumL / 1000000;
+    var nut = nutation(T);
+    return norm360(lam + nut.dpsi);
+  }
+
+  /* ---------------- Lahiri (Chitrapaksha) ayanamsa ---------------- */
+
+  // Lahiri (Chitrapaksha) ayanamsa, matching the Swiss Ephemeris definition:
+  //   reference epoch t0 = JD 2435553.5 (21 Jan 1956), ayanamsa = 23 15' 00.658"
+  // Accumulated general precession in longitude from J2000 (IAU 2006, arcsec).
+  var LAHIRI_T0_JD = 2435553.5;
+  var LAHIRI_T0_AYAN = 23.250182778;   // 23 deg 15' 00.658"
+
+  function precessionLon(T) {   // T = Julian centuries from J2000, result arcsec
+    return 5029.0966 * T + 1.11113 * T * T - 0.000006 * T * T * T;
+  }
+  var _p0 = precessionLon((LAHIRI_T0_JD - 2451545.0) / 36525);
+
+  function ayanamsa(jdtt) {
+    var T = (jdtt - 2451545.0) / 36525;
+    return LAHIRI_T0_AYAN + (precessionLon(T) - _p0) / 3600;
+  }
+
+  function sunSidereal(jdut) { var tt = jdTT(jdut); return norm360(sunLongitude(tt) - ayanamsa(tt)); }
+  function moonSidereal(jdut) { var tt = jdTT(jdut); return norm360(moonLongitude(tt) - ayanamsa(tt)); }
+
+  /* ---------------- Sunrise / sunset (iterative, refraction -0.833) ---- */
+
+  // lat, lon in degrees (lon East positive). Returns JD (UT) or null.
+  function riseSet(jdMidnightUT, lat, lon, rising, altitude) {
+    var h0 = (altitude === undefined) ? -0.833 : altitude;
+    var jd = jdMidnightUT + 0.5 - lon / 360;  // rough local noon in UT
+    for (var it = 0; it < 5; it++) {
+      var s = sunApparent(jdTT(jd));
+      var cosH = (sin(h0) - sin(lat) * sin(s.dec)) / (cos(lat) * cos(s.dec));
+      if (cosH > 1 || cosH < -1) return null;      // polar day/night
+      var H = Math.acos(cosH) * RAD;               // hour angle in degrees
+      // Greenwich apparent sidereal time at jd
+      var T = (jd - 2451545.0) / 36525;
+      var theta0 = norm360(280.46061837 + 360.98564736629 * (jd - 2451545.0) +
+        0.000387933 * T * T - T * T * T / 38710000);
+      var nut = nutation(T);
+      var eps = meanObliquity(T) + nut.deps;
+      theta0 = norm360(theta0 + nut.dpsi * cos(eps));
+      var target = rising ? -H : H;                 // local hour angle wanted
+      var curH = norm180(theta0 + lon - s.ra);      // current local hour angle
+      var dh = norm180(target - curH);
+      jd += dh / 360.985647;
+    }
+    return jd;
+  }
+
+  /* ---------------- Element boundary solver ---------------- */
+
+  // Find JD in [jd0, jd1] where f(jd) crosses `target` (f increasing mod 360).
+  function solveAngle(f, target, jd0, jd1) {
+    var g = function (jd) { return norm180(f(jd) - target); };
+    var a = jd0, b = jd1, fa = g(a), fb = g(b);
+    if (fa > 0 && fb > 0) return null;
+    if (fa < 0 && fb < 0) return null;
+    for (var i = 0; i < 60; i++) {
+      var m = (a + b) / 2, fm = g(m);
+      if (fm === 0) return m;
+      if ((fa < 0) === (fm < 0)) { a = m; fa = fm; } else { b = m; fb = fm; }
+    }
+    return (a + b) / 2;
+  }
+
+  /* ---------------- Names ---------------- */
+
+  var NAKSHATRA = [
+    ['അശ്വതി', 'Ashwathi', 'Ashwini'], ['ഭരണി', 'Bharani', 'Bharani'],
+    ['കാർത്തിക', 'Karthika', 'Krittika'], ['രോഹിണി', 'Rohini', 'Rohini'],
+    ['മകയിരം', 'Makayiram', 'Mrigashira'], ['തിരുവാതിര', 'Thiruvathira', 'Ardra'],
+    ['പുണർതം', 'Punartham', 'Punarvasu'], ['പൂയം', 'Pooyam', 'Pushya'],
+    ['ആയില്യം', 'Ayilyam', 'Ashlesha'], ['മകം', 'Makam', 'Magha'],
+    ['പൂരം', 'Pooram', 'Purva Phalguni'], ['ഉത്രം', 'Uthram', 'Uttara Phalguni'],
+    ['അത്തം', 'Atham', 'Hasta'], ['ചിത്തിര', 'Chithira', 'Chitra'],
+    ['ചോതി', 'Chothi', 'Swati'], ['വിശാഖം', 'Vishakham', 'Vishakha'],
+    ['അനിഴം', 'Anizham', 'Anuradha'], ['തൃക്കേട്ട', 'Thrikketta', 'Jyeshtha'],
+    ['മൂലം', 'Moolam', 'Mula'], ['പൂരാടം', 'Pooradam', 'Purva Ashadha'],
+    ['ഉത്രാടം', 'Uthradam', 'Uttara Ashadha'], ['തിരുവോണം', 'Thiruvonam', 'Shravana'],
+    ['അവിട്ടം', 'Avittam', 'Dhanishta'], ['ചതയം', 'Chathayam', 'Shatabhisha'],
+    ['പൂരുരുട്ടാതി', 'Pooruruttathi', 'Purva Bhadrapada'],
+    ['ഉത്രട്ടാതി', 'Uthrattathi', 'Uttara Bhadrapada'],
+    ['രേവതി', 'Revathi', 'Revati']
+  ];
+
+  // Malayalam solar months, indexed by rasi of the Sun (0 = Mesha).
+  // rasi 4 (Simha) = Chingam, the first month of the Kollam year.
+  var RASI_TO_MASAM = {
+    4:  ['ചിങ്ങം', 'Chingam'],    5:  ['കന്നി', 'Kanni'],
+    6:  ['തുലാം', 'Thulam'],      7:  ['വൃശ്ചികം', 'Vrischikam'],
+    8:  ['ധനു', 'Dhanu'],         9:  ['മകരം', 'Makaram'],
+    10: ['കുംഭം', 'Kumbham'],     11: ['മീനം', 'Meenam'],
+    0:  ['മേടം', 'Medam'],        1:  ['ഇടവം', 'Edavam'],
+    2:  ['മിഥുനം', 'Midhunam'],   3:  ['കർക്കടകം', 'Karkidakam']
+  };
+  // Order of months within a Kollam year (Chingam first)
+  var MASAM_ORDER = [4, 5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3];
+
+  var RASI = [
+    ['മേടം', 'Mesha'], ['ഇടവം', 'Vrishabha'], ['മിഥുനം', 'Mithuna'],
+    ['കർക്കടകം', 'Karka'], ['ചിങ്ങം', 'Simha'], ['കന്നി', 'Kanya'],
+    ['തുലാം', 'Tula'], ['വൃശ്ചികം', 'Vrischika'], ['ധനു', 'Dhanu'],
+    ['മകരം', 'Makara'], ['കുംഭം', 'Kumbha'], ['മീനം', 'Meena']
+  ];
+
+  var TITHI = [
+    ['പ്രഥമ', 'Prathama'], ['ദ്വിതീയ', 'Dwitiya'], ['തൃതീയ', 'Tritiya'],
+    ['ചതുർത്ഥി', 'Chaturthi'], ['പഞ്ചമി', 'Panchami'], ['ഷഷ്ഠി', 'Shashti'],
+    ['സപ്തമി', 'Saptami'], ['അഷ്ടമി', 'Ashtami'], ['നവമി', 'Navami'],
+    ['ദശമി', 'Dashami'], ['ഏകാദശി', 'Ekadashi'], ['ദ്വാദശി', 'Dwadashi'],
+    ['ത്രയോദശി', 'Trayodashi'], ['ചതുർദശി', 'Chaturdashi'], ['പൗർണമി', 'Pournami']
+  ];
+
+  var YOGA = [
+    ['വിഷ്കംഭം', 'Vishkambha'], ['പ്രീതി', 'Priti'], ['ആയുഷ്മാൻ', 'Ayushman'],
+    ['സൗഭാഗ്യം', 'Saubhagya'], ['ശോഭനം', 'Shobhana'], ['അതിഗണ്ഡം', 'Atiganda'],
+    ['സുകർമം', 'Sukarma'], ['ധൃതി', 'Dhriti'], ['ശൂലം', 'Shula'],
+    ['ഗണ്ഡം', 'Ganda'], ['വൃദ്ധി', 'Vriddhi'], ['ധ്രുവം', 'Dhruva'],
+    ['വ്യാഘാതം', 'Vyaghata'], ['ഹർഷണം', 'Harshana'], ['വജ്രം', 'Vajra'],
+    ['സിദ്ധി', 'Siddhi'], ['വ്യതീപാതം', 'Vyatipata'], ['വരീയാൻ', 'Variyana'],
+    ['പരിഘം', 'Parigha'], ['ശിവം', 'Shiva'], ['സിദ്ധം', 'Siddha'],
+    ['സാധ്യം', 'Sadhya'], ['ശുഭം', 'Shubha'], ['ശുക്ലം', 'Shukla'],
+    ['ബ്രഹ്മം', 'Brahma'], ['ഇന്ദ്രം', 'Indra'], ['വൈധൃതി', 'Vaidhriti']
+  ];
+
+  var KARANA_MOVABLE = [
+    ['ബവം', 'Bava'], ['ബാലവം', 'Balava'], ['കൗലവം', 'Kaulava'],
+    ['തൈതിലം', 'Taitila'], ['ഗരജം', 'Gara'], ['വണിജം', 'Vanija'], ['വിഷ്ടി', 'Vishti']
+  ];
+  var KARANA_FIXED = {
+    0:  ['കിംസ്തുഘ്നം', 'Kimstughna'], 57: ['ശകുനി', 'Shakuni'],
+    58: ['ചതുഷ്പാദം', 'Chatushpada'], 59: ['നാഗവം', 'Naga']
+  };
+
+  var WEEKDAY = [
+    ['ഞായർ', 'Njayar', 'Sunday'], ['തിങ്കൾ', 'Thingal', 'Monday'],
+    ['ചൊവ്വ', 'Chovva', 'Tuesday'], ['ബുധൻ', 'Budhan', 'Wednesday'],
+    ['വ്യാഴം', 'Vyazham', 'Thursday'], ['വെള്ളി', 'Velli', 'Friday'],
+    ['ശനി', 'Shani', 'Saturday']
+  ];
+
+  var GREG_MONTH = ['January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'];
+
+  var GREG_MONTH_ML = ['ജനുവരി', 'ഫെബ്രുവരി', 'മാർച്ച്', 'ഏപ്രിൽ', 'മേയ്', 'ജൂൺ',
+    'ജൂലൈ', 'ഓഗസ്റ്റ്', 'സെപ്റ്റംബർ', 'ഒക്ടോബർ', 'നവംബർ', 'ഡിസംബർ'];
+
+  /* ---------------- Places ---------------- */
+
+  var PLACES = [
+    { id: 'tvm',  name: 'Thiruvananthapuram', ml: 'തിരുവനന്തപുരം', lat: 8.5241,  lon: 76.9366, tz: 5.5 },
+    { id: 'kol',  name: 'Kollam',             ml: 'കൊല്ലം',        lat: 8.8932,  lon: 76.6141, tz: 5.5 },
+    { id: 'ptm',  name: 'Pathanamthitta',     ml: 'പത്തനംതിട്ട',   lat: 9.2648,  lon: 76.7870, tz: 5.5 },
+    { id: 'alp',  name: 'Alappuzha',          ml: 'ആലപ്പുഴ',       lat: 9.4981,  lon: 76.3388, tz: 5.5 },
+    { id: 'ktm',  name: 'Kottayam',           ml: 'കോട്ടയം',       lat: 9.5916,  lon: 76.5222, tz: 5.5 },
+    { id: 'idk',  name: 'Idukki',             ml: 'ഇടുക്കി',       lat: 9.8497,  lon: 76.9784, tz: 5.5 },
+    { id: 'ekm',  name: 'Kochi (Ernakulam)',  ml: 'കൊച്ചി',        lat: 9.9312,  lon: 76.2673, tz: 5.5 },
+    { id: 'tsr',  name: 'Thrissur',           ml: 'തൃശ്ശൂർ',       lat: 10.5276, lon: 76.2144, tz: 5.5 },
+    { id: 'pkd',  name: 'Palakkad',           ml: 'പാലക്കാട്',     lat: 10.7867, lon: 76.6548, tz: 5.5 },
+    { id: 'mlp',  name: 'Malappuram',         ml: 'മലപ്പുറം',      lat: 11.0510, lon: 76.0711, tz: 5.5 },
+    { id: 'kkd',  name: 'Kozhikode',          ml: 'കോഴിക്കോട്',    lat: 11.2588, lon: 75.7804, tz: 5.5 },
+    { id: 'wyd',  name: 'Wayanad',            ml: 'വയനാട്',        lat: 11.6854, lon: 76.1320, tz: 5.5 },
+    { id: 'knr',  name: 'Kannur',             ml: 'കണ്ണൂർ',        lat: 11.8745, lon: 75.3704, tz: 5.5 },
+    { id: 'ksg',  name: 'Kasaragod',          ml: 'കാസർഗോഡ്',      lat: 12.4996, lon: 74.9869, tz: 5.5 },
+    { id: 'guv',  name: 'Guruvayur',          ml: 'ഗുരുവായൂർ',     lat: 10.5949, lon: 76.0400, tz: 5.5 },
+    { id: 'sbm',  name: 'Sabarimala',         ml: 'ശബരിമല',       lat: 9.4356,  lon: 77.0810, tz: 5.5 },
+    { id: 'blr',  name: 'Bengaluru',          ml: 'ബെംഗളൂരു',      lat: 12.9716, lon: 77.5946, tz: 5.5 },
+    { id: 'che',  name: 'Chennai',            ml: 'ചെന്നൈ',        lat: 13.0827, lon: 80.2707, tz: 5.5 },
+    { id: 'mum',  name: 'Mumbai',             ml: 'മുംബൈ',         lat: 19.0760, lon: 72.8777, tz: 5.5 },
+    { id: 'del',  name: 'Delhi',              ml: 'ഡൽഹി',          lat: 28.6139, lon: 77.2090, tz: 5.5 },
+    { id: 'dxb',  name: 'Dubai',              ml: 'ദുബായ്',        lat: 25.2048, lon: 55.2708, tz: 4.0 },
+    { id: 'auh',  name: 'Abu Dhabi',          ml: 'അബുദാബി',       lat: 24.4539, lon: 54.3773, tz: 4.0 },
+    { id: 'doh',  name: 'Doha',               ml: 'ദോഹ',          lat: 25.2854, lon: 51.5310, tz: 3.0 },
+    { id: 'ruh',  name: 'Riyadh',             ml: 'റിയാദ്',        lat: 24.7136, lon: 46.6753, tz: 3.0 },
+    { id: 'msc',  name: 'Muscat',             ml: 'മസ്കറ്റ്',       lat: 23.5880, lon: 58.3829, tz: 4.0 },
+    { id: 'kwi',  name: 'Kuwait City',        ml: 'കുവൈറ്റ്',      lat: 29.3759, lon: 47.9774, tz: 3.0 },
+    { id: 'bah',  name: 'Manama',             ml: 'മനാമ',         lat: 26.2285, lon: 50.5860, tz: 3.0 },
+    { id: 'sin',  name: 'Singapore',          ml: 'സിംഗപ്പൂർ',     lat: 1.3521,  lon: 103.8198, tz: 8.0 },
+    { id: 'lon',  name: 'London',             ml: 'ലണ്ടൻ',         lat: 51.5074, lon: -0.1278, tz: 0.0 },
+    { id: 'nyc',  name: 'New York',           ml: 'ന്യൂയോർക്ക്',   lat: 40.7128, lon: -74.0060, tz: -5.0 },
+    { id: 'tor',  name: 'Toronto',            ml: 'ടൊറന്റോ',       lat: 43.6532, lon: -79.3832, tz: -5.0 },
+    { id: 'syd',  name: 'Sydney',             ml: 'സിഡ്നി',        lat: -33.8688, lon: 151.2093, tz: 10.0 }
+  ];
+
+  /* ---------------- Core day computation ---------------- */
+
+  // A "local civil date" is {y, m, d} in the place's own timezone.
+  // Convert to JD of local midnight (as UT).
+  function localMidnightJD(y, m, d, tz) { return julianDay(y, m, d, 0) - tz / 24; }
+
+  function fmtTimeFromJD(jd, tz) {
+    if (jd === null || jd === undefined || isNaN(jd)) return '—';
+    var local = jd + tz / 24 + 0.5;
+    var frac = local - Math.floor(local);
+    var mins = Math.round(frac * 1440);
+    var h = Math.floor(mins / 60) % 24, mi = mins % 60;
+    var ap = h < 12 ? 'AM' : 'PM';
+    var hh = h % 12; if (hh === 0) hh = 12;
+    return hh + ':' + (mi < 10 ? '0' : '') + mi + ' ' + ap;
+  }
+
+  function fmtTimeOfDay(jd, tz, refMidnightJD) {
+    // Same as fmtTimeFromJD but appends (+1) if it lands on the next civil day.
+    var s = fmtTimeFromJD(jd, tz);
+    if (refMidnightJD !== undefined && jd !== null) {
+      var dayOffset = Math.floor(jd + tz / 24 + 0.5) - Math.floor(refMidnightJD + tz / 24 + 0.5);
+      if (dayOffset === 1) s += ' (+1)';
+      else if (dayOffset > 1) s += ' (+' + dayOffset + ')';
+      else if (dayOffset < 0) s += ' (' + dayOffset + ')';
+    }
+    return s;
+  }
+
+  // Sankranti: JD when the Sun's sidereal longitude enters `rasi` * 30 deg,
+  // searching backwards from `jd`.
+  function lastSankranti(jd) {
+    var lon = sunSidereal(jd);
+    var rasi = Math.floor(lon / 30);
+    var target = rasi * 30;
+    // Sun moves ~1 deg/day. Degrees since entry:
+    var since = norm360(lon - target);
+    var guess = jd - since / 0.9856;
+    var a = guess - 4, b = jd;
+    var t = solveAngle(function (x) { return norm360(sunSidereal(x) - target + 180); }, 180, a, b);
+    if (t === null) {
+      // fallback: linear
+      t = guess;
+    }
+    return { jd: t, rasi: rasi };
+  }
+
+  function nextSankranti(jd) {
+    var lon = sunSidereal(jd);
+    var rasi = Math.floor(lon / 30);
+    var nextRasi = (rasi + 1) % 12;
+    var target = nextRasi * 30;
+    var togo = norm360(target - lon);
+    var guess = jd + togo / 0.9856;
+    var t = solveAngle(function (x) { return norm360(sunSidereal(x) - target + 180); }, 180, guess - 4, guess + 4);
+    return { jd: (t === null ? guess : t), rasi: nextRasi };
+  }
+
+  // Kerala rule: the month begins on the civil day of the sankranti if the
+  // sankranti occurs before aparahna (start of the 4th of 5 equal day parts);
+  // otherwise on the following civil day.
+  function masamStartDay(sankrantiJD, place) {
+    var localDays = Math.floor(sankrantiJD + place.tz / 24 + 0.5);   // local civil day number
+    var mid = localDays - 0.5 - place.tz / 24;                        // JD of local midnight (UT)
+    var sr = riseSet(mid, place.lat, place.lon, true);
+    var ss = riseSet(mid, place.lat, place.lon, false);
+    var startDay = localDays;
+    if (sr !== null && ss !== null && ss > sr) {
+      var aparahna = sr + (ss - sr) * 3 / 5;
+      if (sankrantiJD > aparahna) startDay = localDays + 1;
+    }
+    return startDay;   // local civil day number (floor(JD_local + 0.5))
+  }
+
+  function localDayNumber(jd, tz) { return Math.floor(jd + tz / 24 + 0.5); }
+
+  var _masamCache = {};
+
+  function malayalamDate(midnightJD, place) {
+    var thisDayNum = localDayNumber(midnightJD + 0.25, place.tz);
+
+    // Look from the END of the local day, so that a sankranti happening later
+    // the same day (but before aparahna) still starts the month today.
+    var ls = lastSankranti(midnightJD + 0.999);
+    var key = place.id + ':' + Math.round(ls.jd * 100);
+    var start = _masamCache[key];
+    if (start === undefined) { start = masamStartDay(ls.jd, place); _masamCache[key] = start; }
+
+    var rasi = ls.rasi;
+    if (thisDayNum < start) {
+      // Still in the previous solar month
+      var prev = lastSankranti(ls.jd - 2);
+      var pkey = place.id + ':' + Math.round(prev.jd * 100);
+      var pstart = _masamCache[pkey];
+      if (pstart === undefined) { pstart = masamStartDay(prev.jd, place); _masamCache[pkey] = pstart; }
+      rasi = prev.rasi;
+      start = pstart;
+    }
+
+    var date = thisDayNum - start + 1;
+    var masam = RASI_TO_MASAM[rasi];
+
+    // Kollam era year: increments at Chingam 1 (rasi 4 = Simha).
+    // Anchor on the Gregorian year in which THIS solar month began, so that
+    // months spanning a Gregorian year boundary (Dhanu) resolve correctly.
+    var startJD = start - 0.5 - place.tz / 24;                 // local midnight of month start
+    var sy = jdToDateUTC(startJD + place.tz / 24 + 0.25).getUTCFullYear();
+    var idx = MASAM_ORDER.indexOf(rasi);
+    // idx 0=Chingam(starts Aug) .. 4=Dhanu(starts Dec)  -> year began this CE year
+    // idx 5=Makaram(starts Jan) .. 11=Karkidakam(Jul)   -> year began previous CE year
+    var kollam = (idx <= 4) ? sy - 824 : sy - 825;
+
+    return {
+      date: date, rasi: rasi, masam: masam,
+      masamIndex: idx, kollam: kollam,
+      startDayNum: start
+    };
+  }
+
+  /* ---------------- Lunar (amanta) month ---------------- */
+
+  // Amanta lunar months, indexed by the rasi of the sankranti falling inside them.
+  var LUNAR_MONTH = [
+    ['ചൈത്രം', 'Chaitra'], ['വൈശാഖം', 'Vaisakha'], ['ജ്യേഷ്ഠം', 'Jyeshtha'],
+    ['ആഷാഢം', 'Ashadha'], ['ശ്രാവണം', 'Shravana'], ['ഭാദ്രപദം', 'Bhadrapada'],
+    ['ആശ്വിനം', 'Ashwina'], ['കാർത്തികം', 'Karthika'], ['മാർഗശീർഷം', 'Margashirsha'],
+    ['പൗഷം', 'Pushya'], ['മാഘം', 'Magha'], ['ഫാൽഗുനം', 'Phalguna']
+  ];
+
+  function elongation(jd) { return norm360(moonSidereal(jd) - sunSidereal(jd)); }
+
+  // Instant of the new moon at or before jd.
+  function lastNewMoon(jd) {
+    var e = elongation(jd);
+    var guess = jd - e / 12.19;
+    return solveAngle(function (x) { return norm360(elongation(x) + 180); }, 180, guess - 2, guess + 2)
+        || guess;
+  }
+  function nextNewMoon(jd) {
+    var e = elongation(jd);
+    var guess = jd + (360 - e) / 12.19;
+    return solveAngle(function (x) { return norm360(elongation(x) + 180); }, 180, guess - 2, guess + 2)
+        || guess;
+  }
+
+  var _lunarCache = {};
+
+  // Returns { index (0=Chaitra), name, adhika } for the amanta lunar month
+  // containing jd. Named after the solar sankranti that occurs within it.
+  function lunarMonth(jd) {
+    var nm0 = lastNewMoon(jd);
+    var key = Math.round(nm0 * 20);
+    if (_lunarCache[key]) return _lunarCache[key];
+    var nm1 = nextNewMoon(nm0 + 1);
+    var r0 = Math.floor(sunSidereal(nm0 + 0.001) / 30);
+    var r1 = Math.floor(sunSidereal(nm1 - 0.001) / 30);
+    var res;
+    if (r0 === r1) {
+      // No sankranti inside this lunation -> Adhika (intercalary) month,
+      // named after the month that follows.
+      res = { index: (r0 + 1) % 12, name: LUNAR_MONTH[(r0 + 1) % 12], adhika: true, start: nm0, end: nm1 };
+    } else {
+      res = { index: r1, name: LUNAR_MONTH[r1], adhika: false, start: nm0, end: nm1 };
+    }
+    _lunarCache[key] = res;
+    return res;
+  }
+
+  /* ---------------- Full panchangam for one civil day ---------------- */
+
+  function computeDay(y, m, d, place) {
+    var tz = place.tz;
+    var mid = localMidnightJD(y, m, d, tz);
+    var next = mid + 1;
+
+    var sunrise = riseSet(mid, place.lat, place.lon, true);
+    var sunset  = riseSet(mid, place.lat, place.lon, false);
+    var nextSunrise = riseSet(next, place.lat, place.lon, true);
+    var ref = (sunrise !== null) ? sunrise : mid + 0.25;
+
+    var moonrise = null, moonset = null;   // (kept simple; not shown by default)
+
+    // Elements evaluated at sunrise (Drik convention)
+    var msid = moonSidereal(ref);
+    var ssid = sunSidereal(ref);
+
+    var nakIdx = Math.floor(msid / (360 / 27));
+    var tithiIdx = Math.floor(norm360(msid - ssid) / 12);
+    var yogaIdx = Math.floor(norm360(msid + ssid) / (360 / 27));
+    var karanaIdx = Math.floor(norm360(msid - ssid) / 6);
+
+    // End times: search forward up to ~2 days
+    var nakEnd = solveAngle(function (x) {
+      return norm360(moonSidereal(x) - (nakIdx + 1) * (360 / 27) + 180);
+    }, 180, ref, ref + 2);
+
+    var tithiEnd = solveAngle(function (x) {
+      return norm360(norm360(moonSidereal(x) - sunSidereal(x)) - (tithiIdx + 1) * 12 + 180);
+    }, 180, ref, ref + 2.2);
+
+    var yogaEnd = solveAngle(function (x) {
+      return norm360(norm360(moonSidereal(x) + sunSidereal(x)) - (yogaIdx + 1) * (360 / 27) + 180);
+    }, 180, ref, ref + 2.2);
+
+    var karanaEnd = solveAngle(function (x) {
+      return norm360(norm360(moonSidereal(x) - sunSidereal(x)) - (karanaIdx + 1) * 6 + 180);
+    }, 180, ref, ref + 1.5);
+
+    var paksha = tithiIdx < 15 ? 'shukla' : 'krishna';
+    var tithiNum = tithiIdx % 15;           // 0..14
+    var tithiName;
+    if (tithiIdx === 14) tithiName = ['പൗർണമി', 'Pournami'];
+    else if (tithiIdx === 29) tithiName = ['അമാവാസി (കറുത്തവാവ്)', 'Amavasi'];
+    else tithiName = TITHI[tithiNum];
+
+    var karanaName = KARANA_FIXED[karanaIdx] || KARANA_MOVABLE[(karanaIdx - 1) % 7];
+
+    var dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+
+    // Inauspicious periods: day split into 8 equal parts sunrise->sunset
+    var kalam = {};
+    if (sunrise !== null && sunset !== null && sunset > sunrise) {
+      var part = (sunset - sunrise) / 8;
+      var RAHU  = [8, 2, 7, 5, 6, 4, 3][dow];
+      var GULI  = [7, 6, 5, 4, 3, 2, 1][dow];
+      var YAMA  = [5, 4, 3, 2, 1, 7, 6][dow];
+      kalam.rahu     = [sunrise + (RAHU - 1) * part, sunrise + RAHU * part];
+      kalam.gulika   = [sunrise + (GULI - 1) * part, sunrise + GULI * part];
+      kalam.yamaganda= [sunrise + (YAMA - 1) * part, sunrise + YAMA * part];
+      // Abhijit muhurta: 8th of 15 parts of daytime
+      var p15 = (sunset - sunrise) / 15;
+      kalam.abhijit = [sunrise + 7 * p15, sunrise + 8 * p15];
+      // Madhyahna & Aparahna markers
+      kalam.aparahna = sunrise + (sunset - sunrise) * 3 / 5;
+    }
+
+    var mal = malayalamDate(mid, place);
+    var lun = lunarMonth(ref);
+
+    // Extra sample points used by festival rules that are NOT reckoned at
+    // sunrise: aparahna (Vijayadashami etc.), nishita/midnight (Sivarathri,
+    // Janmashtami) and pradosha (Deepavali).
+    function sample(t) {
+      if (t === null || t === undefined) return null;
+      var mo = moonSidereal(t), su = sunSidereal(t);
+      return {
+        tithi: Math.floor(norm360(mo - su) / 12),
+        nakshatra: Math.floor(mo / (360 / 27))
+      };
+    }
+    var samples = null;
+    if (sunrise !== null && sunset !== null) {
+      var D = sunset - sunrise;
+      samples = {
+        aparahna: sample(sunrise + D * 0.5),
+        nishita: sample(nextSunrise !== null ? (sunset + nextSunrise) / 2 : sunset + 0.25),
+        pradosha: sample(sunset + 0.042)
+      };
+    }
+
+    return {
+      lunarMonth: lun,
+      samples: samples,
+      greg: { y: y, m: m, d: d, dow: dow },
+      jdMidnight: mid,
+      place: place,
+      sunrise: sunrise, sunset: sunset, nextSunrise: nextSunrise,
+      dayLength: (sunrise !== null && sunset !== null) ? (sunset - sunrise) : null,
+      malayalam: mal,
+      nakshatra: { index: nakIdx, name: NAKSHATRA[nakIdx], end: nakEnd },
+      tithi: { index: tithiIdx, num: tithiNum + 1, paksha: paksha, name: tithiName, end: tithiEnd },
+      yoga: { index: yogaIdx, name: YOGA[yogaIdx], end: yogaEnd },
+      karana: { index: karanaIdx, name: karanaName, end: karanaEnd },
+      rasi: { moon: Math.floor(msid / 30), sun: Math.floor(ssid / 30) },
+      longitudes: { moon: msid, sun: ssid, ayanamsa: ayanamsa(jdTT(ref)) },
+      kalam: kalam,
+      weekday: WEEKDAY[dow]
+    };
+  }
+
+  /* ---------------- Public API ---------------- */
+
+  root.Panchang = {
+    PLACES: PLACES,
+    NAKSHATRA: NAKSHATRA,
+    TITHI: TITHI,
+    YOGA: YOGA,
+    RASI: RASI,
+    WEEKDAY: WEEKDAY,
+    GREG_MONTH: GREG_MONTH,
+    GREG_MONTH_ML: GREG_MONTH_ML,
+    RASI_TO_MASAM: RASI_TO_MASAM,
+    MASAM_ORDER: MASAM_ORDER,
+    LUNAR_MONTH: LUNAR_MONTH,
+    lunarMonth: lunarMonth,
+    lastNewMoon: lastNewMoon,
+    nextNewMoon: nextNewMoon,
+    computeDay: computeDay,
+    malayalamDate: malayalamDate,
+    julianDay: julianDay,
+    localMidnightJD: localMidnightJD,
+    jdToDateUTC: jdToDateUTC,
+    jdFromDateUTC: jdFromDateUTC,
+    sunSidereal: sunSidereal,
+    moonSidereal: moonSidereal,
+    ayanamsa: ayanamsa,
+    jdTT: jdTT,
+    riseSet: riseSet,
+    lastSankranti: lastSankranti,
+    nextSankranti: nextSankranti,
+    solveAngle: solveAngle,
+    norm360: norm360,
+    fmtTimeFromJD: fmtTimeFromJD,
+    fmtTimeOfDay: fmtTimeOfDay,
+    localDayNumber: localDayNumber
+  };
+
+  if (typeof module !== 'undefined' && module.exports) module.exports = root.Panchang;
+
+})(typeof window !== 'undefined' ? window : globalThis);

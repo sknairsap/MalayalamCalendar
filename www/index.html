@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#8b1a1a">
+<meta name="description" content="Malayalam calendar with nakshatra, Kollavarsham dates and full panchangam — works offline.">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Malayalam Calendar">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>മലയാളം കലണ്ടർ · Malayalam Calendar</title>
+<style>
+:root{
+  --bg:#fbf6ec; --card:#fffdf8; --ink:#2b2118; --muted:#8a7a68;
+  --maroon:#8b1a1a; --maroon-dk:#6d1414; --gold:#c9992a; --gold-lt:#f2e3bd;
+  --line:#e6dcc8; --red:#c62828; --green:#2e6b45; --blue:#1f5f8b;
+  --safe-t:env(safe-area-inset-top,0px); --safe-b:env(safe-area-inset-bottom,0px);
+}
+@media (prefers-color-scheme: dark){
+  :root{ --bg:#161310; --card:#211d18; --ink:#f0e7d8; --muted:#a0917c;
+    --line:#3a332a; --gold-lt:#3a3120; --red:#ef6b6b; }
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;height:100%}
+body{
+  background:var(--bg); color:var(--ink);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,"Noto Sans Malayalam","Manjari","AnjaliOldLipi","Malayalam Sangam MN",Roboto,sans-serif;
+  font-size:15px; line-height:1.45; overscroll-behavior:none;
+}
+.ml{font-family:"Noto Sans Malayalam","Manjari","AnjaliOldLipi","Malayalam Sangam MN","Nirmala UI",sans-serif}
+
+/* ---------- app shell ---------- */
+#app{display:flex;flex-direction:column;height:100dvh;max-width:640px;margin:0 auto;background:var(--bg)}
+header{
+  background:linear-gradient(160deg,var(--maroon),var(--maroon-dk));
+  color:#fff; padding:calc(var(--safe-t) + 10px) 12px 10px; flex:none;
+  box-shadow:0 2px 10px rgba(0,0,0,.18); position:relative; z-index:5;
+}
+.hrow{display:flex;align-items:center;gap:8px}
+.hrow h1{font-size:16px;margin:0;font-weight:600;letter-spacing:.2px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.navbtn{
+  background:rgba(255,255,255,.14);border:0;color:#fff;width:34px;height:34px;border-radius:10px;
+  font-size:18px;line-height:1;cursor:pointer;display:grid;place-items:center;flex:none
+}
+.navbtn:active{background:rgba(255,255,255,.3)}
+.subhead{display:flex;justify-content:space-between;align-items:baseline;margin-top:6px;gap:10px}
+.mal-month{font-size:19px;font-weight:700;color:var(--gold-lt)}
+.kollam{font-size:12px;opacity:.85}
+.placebar{display:flex;gap:6px;align-items:center;margin-top:8px;font-size:12px}
+.placebar select{
+  background:rgba(255,255,255,.14);color:#fff;border:0;border-radius:8px;padding:5px 8px;
+  font-size:12px;font-family:inherit;max-width:60%
+}
+.placebar select option{color:#000}
+.seg{display:flex;background:rgba(255,255,255,.14);border-radius:8px;overflow:hidden;margin-left:auto}
+.seg button{background:none;border:0;color:#fff;padding:5px 10px;font-size:11px;font-family:inherit;cursor:pointer;opacity:.6}
+.seg button.on{background:rgba(255,255,255,.28);opacity:1;font-weight:600}
+
+main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;padding-bottom:8px}
+.view{display:none;padding:10px 10px 20px}
+.view.on{display:block}
+
+/* ---------- calendar grid ---------- */
+.dow{display:grid;grid-template-columns:repeat(7,1fr);gap:3px;margin-bottom:4px}
+.dow div{text-align:center;font-size:11px;font-weight:700;color:var(--muted);padding:4px 0}
+.dow div:first-child{color:var(--red)}
+.grid{display:grid;grid-template-columns:repeat(7,1fr);gap:3px}
+.cell{
+  background:var(--card);border:1px solid var(--line);border-radius:9px;
+  min-height:66px;padding:3px 4px 4px;position:relative;cursor:pointer;
+  display:flex;flex-direction:column;overflow:hidden;
+}
+.cell.pad{opacity:.32}
+.cell.sel{border-color:var(--maroon);box-shadow:0 0 0 2px rgba(139,26,26,.22)}
+.cell.today{background:linear-gradient(180deg,var(--gold-lt),var(--card))}
+.cell.today .g{color:var(--maroon)}
+.crow{display:flex;justify-content:space-between;align-items:flex-start;line-height:1}
+.g{font-size:17px;font-weight:700}
+.cell.sun .g,.cell.hol .g{color:var(--red)}
+.m{font-size:11px;font-weight:700;color:var(--maroon);opacity:.85}
+.nak{font-size:9.5px;color:var(--muted);margin-top:auto;line-height:1.15;word-break:break-word}
+.fes{font-size:8.5px;color:var(--red);line-height:1.15;font-weight:600;margin-top:1px;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.dots{position:absolute;top:20px;right:4px;display:flex;gap:2px}
+.dot{width:5px;height:5px;border-radius:50%}
+.dot.vrata{background:var(--gold)} .dot.major{background:var(--red)} .dot.temple{background:var(--blue)}
+
+/* ---------- cards ---------- */
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 13px;margin-top:10px}
+.card h2{margin:0 0 2px;font-size:15px;font-weight:700}
+.card .sub{color:var(--muted);font-size:12px;margin-bottom:8px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:5px 12px;font-size:13.5px}
+.kv dt{color:var(--muted);white-space:nowrap}
+.kv dd{margin:0;text-align:right;font-weight:600}
+.kv dd small{font-weight:400;color:var(--muted)}
+.hr{height:1px;background:var(--line);margin:10px -13px}
+.chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:8px}
+.chip{font-size:11.5px;padding:3px 9px;border-radius:99px;font-weight:600;border:1px solid}
+.chip.major{color:#fff;background:var(--maroon);border-color:var(--maroon)}
+.chip.holiday{color:#fff;background:var(--red);border-color:var(--red)}
+.chip.vrata{color:var(--gold);background:transparent;border-color:var(--gold)}
+.chip.temple{color:var(--blue);background:transparent;border-color:var(--blue)}
+.hero{
+  background:linear-gradient(160deg,var(--maroon),var(--maroon-dk));color:#fff;
+  border-radius:16px;padding:16px;text-align:center;border:0
+}
+.hero .big{font-size:34px;font-weight:800;line-height:1.05}
+.hero .mm{font-size:20px;font-weight:700;color:var(--gold-lt);margin-top:2px}
+.hero .nk{font-size:14px;opacity:.92;margin-top:6px}
+.hero .gd{font-size:12.5px;opacity:.8;margin-top:4px}
+
+label.f{display:block;font-size:12px;color:var(--muted);margin:10px 0 3px}
+input,select.f{
+  width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:10px;
+  background:var(--bg);color:var(--ink);font-size:15px;font-family:inherit
+}
+button.go{
+  width:100%;margin-top:12px;padding:11px;border:0;border-radius:11px;background:var(--maroon);
+  color:#fff;font-size:15px;font-weight:700;font-family:inherit;cursor:pointer
+}
+button.go:active{background:var(--maroon-dk)}
+.small{font-size:11.5px;color:var(--muted);line-height:1.5}
+.legend{display:flex;gap:12px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:8px;padding:0 2px}
+.legend span{display:flex;align-items:center;gap:4px}
+
+/* ---------- tab bar ---------- */
+nav{
+  flex:none;display:grid;grid-template-columns:repeat(4,1fr);
+  background:var(--card);border-top:1px solid var(--line);
+  padding-bottom:var(--safe-b)
+}
+nav button{
+  background:none;border:0;padding:8px 2px 7px;font-family:inherit;font-size:10.5px;
+  color:var(--muted);cursor:pointer;display:flex;flex-direction:column;align-items:center;gap:2px
+}
+nav button.on{color:var(--maroon);font-weight:700}
+nav svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.installbar{
+  display:none;margin:10px;padding:10px 12px;border-radius:12px;background:var(--gold-lt);
+  color:var(--ink);font-size:13px;align-items:center;gap:10px
+}
+.installbar.show{display:flex}
+.installbar button{margin-left:auto;background:var(--maroon);color:#fff;border:0;border-radius:8px;padding:7px 12px;font-family:inherit;font-weight:700;font-size:12px}
+</style>
+</head>
+<body>
+<div id="app">
+
+  <header>
+    <div class="hrow">
+      <button class="navbtn" id="prev" aria-label="Previous month">‹</button>
+      <h1 id="gregTitle">—</h1>
+      <button class="navbtn" id="today" aria-label="Today">⌂</button>
+      <button class="navbtn" id="next" aria-label="Next month">›</button>
+    </div>
+    <div class="subhead">
+      <div class="mal-month ml" id="malTitle">—</div>
+      <div class="kollam" id="kollamTitle">—</div>
+    </div>
+    <div class="placebar">
+      <select id="place" aria-label="Location"></select>
+      <div class="seg">
+        <button data-lang="ml" class="on">മല</button>
+        <button data-lang="en">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- ===== Calendar ===== -->
+    <section class="view on" id="v-cal">
+      <div class="dow" id="dow"></div>
+      <div class="grid" id="grid"></div>
+      <div class="legend">
+        <span><i class="dot major" style="display:inline-block"></i> <b id="lg1">Festival</b></span>
+        <span><i class="dot vrata" style="display:inline-block"></i> <b id="lg2">Vratam</b></span>
+        <span><i class="dot temple" style="display:inline-block"></i> <b id="lg3">Observance</b></span>
+      </div>
+      <div id="dayPanel"></div>
+    </section>
+
+    <!-- ===== Today ===== -->
+    <section class="view" id="v-today"><div id="todayPanel"></div></section>
+
+    <!-- ===== Birth star ===== -->
+    <section class="view" id="v-star">
+      <div class="card">
+        <h2 id="bsTitle">Birth Star Finder</h2>
+        <div class="sub" id="bsSub">Find your janma nakshatra and Malayalam birthday</div>
+        <label class="f" id="lbDate">Date of birth</label>
+        <input type="date" id="bDate">
+        <label class="f" id="lbTime">Time of birth (optional — defaults to sunrise)</label>
+        <input type="time" id="bTime">
+        <label class="f" id="lbPlace">Place of birth</label>
+        <select class="f" id="bPlace"></select>
+        <button class="go" id="bGo">Find my star</button>
+      </div>
+      <div id="starResult"></div>
+    </section>
+
+    <!-- ===== About ===== -->
+    <section class="view" id="v-about">
+      <div class="installbar" id="installbar">
+        <span id="installText">Install this app on your phone</span>
+        <button id="installBtn">Install</button>
+      </div>
+      <div class="card">
+        <h2>മലയാളം കലണ്ടർ · Malayalam Calendar</h2>
+        <div class="sub">Kollavarsham + Drik panchangam, fully offline</div>
+        <p class="small">
+          Every date, nakshatra and timing in this app is computed on your device from
+          astronomical theory — VSOP87 for the Sun, ELP-2000/82 for the Moon, and the
+          Lahiri (Chitrapaksha) ayanamsa. There is no server and no internet connection
+          needed after the first load.
+        </p>
+        <div class="hr"></div>
+        <h2 style="font-size:13.5px">How the Malayalam date is fixed</h2>
+        <p class="small">
+          The Malayalam calendar is solar. A month begins when the Sun enters a new rasi
+          (sankranti). Kerala's rule: the daylight is divided into five equal parts —
+          if the sankranti happens within the first three (i.e. before aparahna), that
+          same day is the 1st of the month; otherwise the next day is.
+        </p>
+        <div class="hr"></div>
+        <h2 style="font-size:13.5px">Accuracy</h2>
+        <p class="small">
+          Sankranti moments agree with published Drik panchangams to within about two
+          minutes; sunrise/sunset to under a minute. Timings depend on the location you
+          select above. Festival dates that hinge on a tithi boundary can occasionally
+          differ by a day from a particular almanac — traditional panchangams themselves
+          disagree in those cases. Islamic (Hijri) dates are not included.
+        </p>
+        <div class="hr"></div>
+        <p class="small" id="verLine">Version 1.0.0</p>
+      </div>
+    </section>
+  </main>
+
+  <nav>
+    <button class="on" data-view="v-cal">
+      <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>
+      <span data-t="tabCal">Calendar</span>
+    </button>
+    <button data-view="v-today">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5L19 19M19 5l-1.5 1.5M6.5 17.5L5 19"/></svg>
+      <span data-t="tabToday">Today</span>
+    </button>
+    <button data-view="v-star">
+      <svg viewBox="0 0 24 24"><path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6.1L12 16.8 6.7 19.7l1.1-6.1L3.4 9.4l6-.8z"/></svg>
+      <span data-t="tabStar">Birth Star</span>
+    </button>
+    <button data-view="v-about">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/></svg>
+      <span data-t="tabAbout">About</span>
+    </button>
+  </nav>
+</div>
+
+<script src="panchang.js"></script>
+<script src="festivals.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
